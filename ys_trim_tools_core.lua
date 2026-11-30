@@ -93,12 +93,26 @@ M.MODES = {
     option_select = true,
   },
   Roll = {
+    -- Without js_ReaScriptAPI and SWS: REAPER's own drags (dual trim on
+    -- butt-joined cuts, Move crossfade on a fade line).
     assign = {
       ["MM_CTX_ITEMEDGE:0"]  = { name = "Move edge ignoring selection/grouping", id = "5 m" },
       ["MM_CTX_ITEMFADE:0"]  = { name = "Move crossfade",  id = "21 m" },
       ["MM_CTX_CROSSFADE:0"] = { name = "Move both fades", id = "14 m" },
     },
     dual_trim_always = true,
+    -- With them: the drag script rolls, the same roll as Trim's Cmd+drag
+    -- (plain drag all tracks, Shift+drag this track), on crossfaded and
+    -- butt-joined cuts alike, and REAPER's own drags are switched off.
+    assign_js = {
+      ["MM_CTX_ITEMEDGE:0"]  = NO_ACTION,
+      ["MM_CTX_ITEMEDGE:1"]  = NO_ACTION,
+      ["MM_CTX_ITEMFADE:0"]  = NO_ACTION,
+      ["MM_CTX_ITEMFADE:1"]  = NO_ACTION,
+      ["MM_CTX_CROSSFADE:0"] = NO_ACTION,
+      ["MM_CTX_CROSSFADE:1"] = NO_ACTION,
+    },
+    monitor = true,
     option_select = true,
   },
   -- Edits per modifier (TRIM_KEYS); assignments built by trim_assign().
@@ -459,7 +473,7 @@ end
 
 -- (Re)start the drag monitor. It calls set_action_options(1|2), so a copy
 -- that is still running is ended and replaced instead of REAPER asking.
--- It stops by itself once the mode isn't Ripple.
+-- It stops by itself once the mode is Select.
 local function start_monitor()
   local id = M.command_id(M.MONITOR, M.MONITOR_FILE)
   if id == 0 then return false end
@@ -510,7 +524,8 @@ function M.activate(tool, quiet)
   if use_monitor and spec.assign_js then assign = spec.assign_js end
   if spec.trim then assign = trim_assign() end
 
-  if spec.dual_trim_always and not reaper.SNM_SetIntConfigVar then
+  local dual_trim = spec.dual_trim_always and not use_monitor
+  if dual_trim and not reaper.SNM_SetIntConfigVar then
     message("The Roll tool needs the SWS extension to change the dual-trim preference.")
     return false
   end
@@ -536,7 +551,7 @@ function M.activate(tool, quiet)
     end
   end
 
-  if spec.dual_trim_always then
+  if dual_trim then
     local orig = tonumber(get_ext("orig relativeedges") or "") or get_relativeedges()
     set_relativeedges(orig & ~M.DUALTRIM_ONLY_IF_SELECTED)
   else

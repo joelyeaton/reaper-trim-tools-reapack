@@ -568,6 +568,13 @@ function R.ripple_tool_choose(state)
   return "ripple", (state & 8) == 0
 end
 
+-- Roll tool: plain drag rolls the cut on all tracks, Shift+drag on this
+-- track; Cmd, Option and Control drags are left to REAPER.
+function R.roll_tool_choose(state)
+  if (state & (4 | 16 | 32)) ~= 0 then return nil end
+  return "roll", (state & 8) == 0
+end
+
 function R.monitor(keep_running, choose, on_error)
   choose = choose or R.ripple_tool_choose
   local arrange = arrange_hwnd()

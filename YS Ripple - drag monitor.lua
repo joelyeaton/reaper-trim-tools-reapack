@@ -1,9 +1,9 @@
 -- @description YS Ripple: drag monitor (started by the Ripple and Trim tools)
 -- @about
---   Runs in the background while the Ripple or Trim tool is active and does
---   the ripple (or, in Trim, the roll) while you drag a clip edge, including
---   edges inside crossfades. Needs js_ReaScriptAPI and SWS. You don't run this
---   yourself: the Ripple and Trim buttons start it, Select / Roll stop it.
+--   Runs in the background while the Ripple, Roll or Trim tool is active and
+--   does the ripple or roll while you drag a clip edge, including edges inside
+--   crossfades. Needs js_ReaScriptAPI and SWS. You don't run this yourself:
+--   the Ripple, Roll and Trim buttons start it, Select stops it.
 local dir = debug.getinfo(1, "S").source:sub(2):match("^(.*)[/\\]")
 local R = dofile(dir .. "/ys_ripple_core.lua")
 local core = dofile(dir .. "/ys_trim_tools_core.lua")
@@ -30,9 +30,10 @@ end
 local mode
 R.monitor(function()
   mode = reaper.GetExtState(SECTION, "mode")
-  return mode == "Ripple" or mode == "Trim"
+  return mode == "Ripple" or mode == "Trim" or mode == "Roll"
 end, function(state)
   if mode == "Trim" then return trim_choose(state) end
+  if mode == "Roll" then return R.roll_tool_choose(state) end
   return R.ripple_tool_choose(state)
 end, function(err)
   -- The edge drags are set to "No action" for this script: without it they

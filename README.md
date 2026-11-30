@@ -58,14 +58,14 @@ There's also an icon, `ys_insert_silence`, for *SWS/S&M: Insert silence (seconds
 |---|---|---|---|
 | **Select** | your own setting | your own setting | your own setting |
 | **Ripple** | ripple **all tracks** | ripple **this track** | a fade line ripples its nearest edge |
-| **Roll** | move the cut (both sides move) | your own setting | fade line: move the crossfade |
+| **Roll** | roll the cut, **all tracks** | roll the cut, **this track** | a fade line rolls its nearest edge |
 | **Trim** | ripple all tracks · **Cmd**: roll · **Option**: your normal drag | ripple or roll on **this track** | same keys as on edges |
 
 - **Ripple** closes up or opens out everything after the edit. Crossfades and one-sided fades on other tracks move with it, and so does track automation. Rippling all tracks also moves markers and regions.
-- **Roll** moves a cut without changing the overall length. The outgoing clip's end and the incoming clip's start move together, and the crossfade keeps its length. It works on crossfaded and butt-joined cuts.
+- **Roll** moves a cut without changing the overall length. The outgoing clip's end and the incoming clip's start move together, and the crossfade keeps its length. It works on crossfaded and butt-joined cuts, and is the same roll as Cmd+drag in Trim.
 - **Trim settings** (the *YS Tool - Trim settings* action) changes what plain, Cmd, Option and Control do in Trim: `ripple`, `roll`, `select` or `own`.
 - **Option+drag** in Ripple, Roll or Trim does your normal drag. Let go of Option and you're back in the tool.
-- With snap on, Ripple and Trim drags snap to the grid.
+- With snap on, Ripple, Roll and Trim drags snap to the grid.
 - Each edit is one undo step.
 - The first time you switch on a tool, you're asked whether to switch it back on when REAPER starts. Yes adds a short block to `Scripts/__startup.lua`. Change it later in *YS Tool - Trim settings*.
 
