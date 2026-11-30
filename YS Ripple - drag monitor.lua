@@ -2,14 +2,19 @@
 -- @about
 --   Runs in the background while the Ripple or Trim tool is active and does
 --   the ripple (or, in Trim, the roll) while you drag a clip edge, including
---   edges inside crossfades. Needs js_ReaScriptAPI. You don't run this
+--   edges inside crossfades. Needs js_ReaScriptAPI and SWS. You don't run this
 --   yourself: the Ripple and Trim buttons start it, Select / Roll stop it.
 local dir = debug.getinfo(1, "S").source:sub(2):match("^(.*)[/\\]")
 local R = dofile(dir .. "/ys_ripple_core.lua")
 local core = dofile(dir .. "/ys_trim_tools_core.lua")
 local SECTION = core.SECTION
-if reaper.set_action_options then reaper.set_action_options(1 | 2) end
-if not R.js_available() then return end
+if not core.monitor_available() then return end
+-- 1|2: a new start replaces a copy that is still running. 4: the action
+-- reads as "on" while this runs (8 sets it off again when it stops).
+if reaper.set_action_options then
+  reaper.set_action_options(1 | 2 | 4)
+  reaper.atexit(function() reaper.set_action_options(8) end)
+end
 -- Trim tool: the key held at mouse-down picks the edit (Trim settings).
 local function trim_choose(state)
   local mods = state & (4 | 16 | 32)
@@ -24,10 +29,17 @@ local function trim_choose(state)
 end
 local mode
 R.monitor(function()
-  reaper.SetExtState(SECTION, "monitor_beat", tostring(reaper.time_precise()), false)
   mode = reaper.GetExtState(SECTION, "mode")
   return mode == "Ripple" or mode == "Trim"
 end, function(state)
   if mode == "Trim" then return trim_choose(state) end
   return R.ripple_tool_choose(state)
+end, function(err)
+  -- The edge drags are set to "No action" for this script: without it they
+  -- would do nothing, so go back to Select.
+  core.activate("Select")
+  reaper.ShowConsoleMsg("YS Trim Tools drag script error:\n" .. tostring(err) .. "\n")
+  reaper.ShowMessageBox("The YS Trim Tools drag script stopped with an error, so Select is back on " ..
+    "(your own mouse settings).\n\nThe details are in the ReaScript console. Click Ripple or Trim to try again.",
+    "YS Trim Tools", 0)
 end)

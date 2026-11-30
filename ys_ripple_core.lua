@@ -81,7 +81,7 @@ function R.make_edit(track, target_item, side, all_tracks)
   local target
   for _, s in ipairs(items) do if s.item == target_item then target = s end end
   if not target then return nil end
-  local edit = { side = side, target = target, followers = {} }
+  local edit = { side = side, target = target, followers = {}, track = track, all = all_tracks }
   edit.point = (side == "tail") and (target.pos + target.len) or target.pos
   for _, s in ipairs(items) do
     if s.item ~= target_item and s.pos > target.pos + EPS then
@@ -174,6 +174,89 @@ function R.apply(edit, d)
 end
 
 function R.restore(edit) R.apply(edit, 0) end
+
+-- Automation and markers ---------------------------------------------------------
+-- A ripple takes time out of the timeline after the edit point (or adds
+-- some), so automation and markers there move with the clips. This runs once
+-- the edit is final (mouse up, or a Q/W trim), not on every drag frame.
+--   tail by d: the cut is at the clip's end E. d < 0 takes out [E+d, E);
+--              everything from E on moves by d.
+--   head by d: the clip keeps its position and loses d of its start. d > 0
+--              takes out [start, start+d); everything after moves by -d.
+-- Envelope points in the stretch taken out are deleted, as in REAPER's own
+-- ripple; markers there move to where it starts. The edit's track's
+-- envelopes move; with all tracks, every track's (master too, not the tempo
+-- map) and the project's markers and regions. Automation items move when
+-- they start at or after the cut.
+local function cut_span(edit, d)
+  local t = edit.target
+  if edit.side == "tail" then
+    local e = t.pos + t.len
+    return math.min(e + d, e), e, d
+  end
+  return t.pos, t.pos + math.max(d, 0), -d
+end
+
+local function shift_envelope(env, a, b, s)
+  local _, name = reaper.GetEnvelopeName(env)
+  if name == "Tempo map" then return end
+  local changed = false
+  for i = reaper.CountEnvelopePointsEx(env, -1) - 1, 0, -1 do
+    local _, t, v, shape, tension, sel = reaper.GetEnvelopePointEx(env, -1, i)
+    if t >= b - EPS then
+      reaper.SetEnvelopePointEx(env, -1, i, t + s, v, shape, tension, sel, true)
+      changed = true
+    elseif t >= a - EPS and b > a + EPS then
+      reaper.DeleteEnvelopePointEx(env, -1, i)
+      changed = true
+    end
+  end
+  if changed then reaper.Envelope_SortPointsEx(env, -1) end
+  for i = 0, reaper.CountAutomationItems(env) - 1 do
+    local p = reaper.GetSetAutomationItemInfo(env, i, "D_POSITION", 0, false)
+    if p >= b - EPS then reaper.GetSetAutomationItemInfo(env, i, "D_POSITION", p + s, true) end
+  end
+end
+
+local function shift_track_envelopes(track, a, b, s)
+  for i = 0, reaper.CountTrackEnvelopes(track) - 1 do
+    shift_envelope(reaper.GetTrackEnvelope(track, i), a, b, s)
+  end
+end
+
+local function shift_markers(a, b, s)
+  local list, i = {}, 0
+  while true do
+    local n, isrgn, pos, rend, name, idx, color = reaper.EnumProjectMarkers3(0, i)
+    if n == 0 then break end
+    list[#list + 1] = { isrgn = isrgn, pos = pos, rend = rend, name = name, idx = idx, color = color }
+    i = i + 1
+  end
+  local function moved(t)
+    if t >= b - EPS then return t + s end
+    if t > a then return a end
+    return t
+  end
+  for _, m in ipairs(list) do
+    local p, e = moved(m.pos), m.isrgn and moved(m.rend) or m.rend
+    if p ~= m.pos or e ~= m.rend then
+      reaper.SetProjectMarker4(0, m.idx, m.isrgn, p, e, m.name, m.color, 0)
+    end
+  end
+end
+
+-- Moves automation (and, for all tracks, markers) for a ripple by d.
+function R.apply_timeline(edit, d)
+  if edit.kind == "roll" or math.abs(d) <= EPS then return end
+  local a, b, s = cut_span(edit, d)
+  if edit.all then
+    shift_track_envelopes(reaper.GetMasterTrack(0), a, b, s)
+    for i = 0, reaper.CountTracks(0) - 1 do shift_track_envelopes(reaper.GetTrack(0, i), a, b, s) end
+    shift_markers(a, b, s)
+  elseif edit.track then
+    shift_track_envelopes(edit.track, a, b, s)
+  end
+end
 
 -- Roll ---------------------------------------------------------------------------
 -- A roll moves a cut without moving anything else: clip ends in the cut get
@@ -340,6 +423,27 @@ local function any_track_clip(t, side)
   return best_tr, best_it
 end
 
+-- The all-tracks fallback can land on a long clip that happens to span the
+-- edit cursor, such as a music bed in a gap between speakers. A trim of more
+-- than FAR_TRIM_S there is asked about first.
+R.FAR_TRIM_S = 10
+function R.ask(text) return reaper.ShowMessageBox(text, "YS Ripple trim", 4) == 6 end
+
+function R.confirm_far_trim(track, item, cur, side)
+  local p = reaper.GetMediaItemInfo_Value(item, "D_POSITION")
+  local e = p + reaper.GetMediaItemInfo_Value(item, "D_LENGTH")
+  local amount = (side == "head") and (cur - p) or (e - cur)
+  if amount <= R.FAR_TRIM_S then return true end
+  local _, tname = reaper.GetTrackName(track)
+  local take = reaper.GetActiveTake(item)
+  local iname = take and reaper.GetTakeName(take) or ""
+  return R.ask(string.format(
+    "No selected track (or track under the mouse) has a clip under the edit cursor.\n\n" ..
+    "The nearest clip is %s on track \"%s\". This would cut %.1f s from its %s and ripple " ..
+    "everything after it.\n\nGo ahead?",
+    iname ~= "" and ('"' .. iname .. '"') or "a clip", tname, amount, side == "head" and "start" or "end"))
+end
+
 function R.trim_to_cursor(side, all_tracks)
   local cur = reaper.GetCursorPosition()
   local tracks = target_tracks()
@@ -353,6 +457,10 @@ function R.trim_to_cursor(side, all_tracks)
     end
     if #picks == 0 then
       local tr, it = any_track_clip(cur, side)
+      if tr and not R.confirm_far_trim(tr, it, cur, side) then
+        note(string.format("%s cursor=%.3f: long trim on another track not confirmed", side, cur))
+        return
+      end
       if tr then picks[1] = { tr, it } end
     end
   else
@@ -387,11 +495,11 @@ function R.trim_to_cursor(side, all_tracks)
   for _, edit in ipairs(edits) do
     local t = edit.target
     local d = (side == "head") and (cur - t.pos) or (cur - (t.pos + t.len))
-    R.apply(edit, d)
+    R.apply_timeline(edit, R.apply(edit, d))
   end
   reaper.PreventUIRefresh(-1)
   reaper.UpdateArrange()
-  reaper.Undo_EndBlock(side == "head" and "Ripple trim start to cursor" or "Ripple trim end to cursor", 4)
+  reaper.Undo_EndBlock(side == "head" and "Ripple trim start to cursor" or "Ripple trim end to cursor", -1)
   note(string.format("%s cursor=%.3f: trimmed %d clip(s)", side, cur, #edits))
 end
 
@@ -453,12 +561,14 @@ end
 -- choose(state) gets the JS_Mouse_GetState flags at mouse-down (8 Shift,
 -- 4 Cmd, 16 Option, 32 Control) and returns "ripple" or "roll" plus whether
 -- the edit covers all tracks, or nil to leave the drag to REAPER.
+-- on_error(message) is called if the monitor fails; it has stopped by then
+-- and any drag in progress is put back.
 function R.ripple_tool_choose(state)
   if (state & (4 | 16 | 32)) ~= 0 then return nil end
   return "ripple", (state & 8) == 0
 end
 
-function R.monitor(keep_running, choose)
+function R.monitor(keep_running, choose, on_error)
   choose = choose or R.ripple_tool_choose
   local arrange = arrange_hwnd()
   local was_down = false
@@ -469,15 +579,26 @@ function R.monitor(keep_running, choose)
     if h then cursor_side[tostring(h)] = side end
   end
   local hover_side  -- side for the cursor shown just before the button went down
+  local tip         -- a tooltip is showing (cleared on mouse-up)
 
   local pending_undo, pending_frames
   local function flush_undo()
-    if pending_undo then reaper.Undo_OnStateChange(pending_undo) pending_undo = nil end
+    if pending_undo then
+      -- All of the project's state (-1): a ripple also moves automation and markers.
+      reaper.Undo_OnStateChangeEx(pending_undo, -1, -1)
+      pending_undo = nil
+    end
   end
 
   local function finish(commit)
     if not drag then return end
     if commit and math.abs(drag.d) > EPS then
+      if drag.kind ~= "roll" then
+        reaper.PreventUIRefresh(1)
+        R.apply_timeline(drag.edit, drag.d)
+        reaper.PreventUIRefresh(-1)
+        reaper.UpdateArrange()
+      end
       -- REAPER adds its own point (item selection) as the button comes up;
       -- name ours a few frames later so it is the one at the top of the
       -- undo history.
@@ -505,7 +626,12 @@ function R.monitor(keep_running, choose)
     local edit
     if kind == "roll" then edit = R.make_roll(track, hit, all)
     else edit = R.make_edit(track, hit.item, hit.side, all) end
-    if not edit or edit.locked then return end
+    if not edit then return end
+    if edit.locked then
+      reaper.TrackCtl_SetToolTip("A locked clip would have to move: nothing was changed", x + 14, y + 14, true)
+      tip = true
+      return
+    end
     drag = { edit = edit, kind = kind, grab = hit.at, down_t = t, down_x = x, all = all, d = 0, live = false }
   end
 
@@ -526,8 +652,9 @@ function R.monitor(keep_running, choose)
     reaper.UpdateArrange()
   end
 
-  local function loop()
-    if not keep_running() then finish(true) flush_undo() return end
+  -- One frame. Returns false when the monitor should stop.
+  local function step()
+    if not keep_running() then finish(true) flush_undo() return false end
     if pending_undo then
       pending_frames = pending_frames - 1
       if pending_frames <= 0 then flush_undo() end
@@ -538,6 +665,7 @@ function R.monitor(keep_running, choose)
     local down = (state & 1) == 1
     if not down then
       hover_side = cursor_side[tostring(reaper.JS_Mouse_GetCursor())]
+      if tip then reaper.TrackCtl_SetToolTip("", 0, 0, true) tip = nil end
     end
     -- choose() decides per modifier: ripple, roll, or leave the drag to
     -- REAPER's own mouse modifiers.
@@ -549,10 +677,26 @@ function R.monitor(keep_running, choose)
       if down then update() else finish(true) end
     end
     was_down = down
-    reaper.defer(loop)
+    return true
   end
 
-  reaper.atexit(function() finish(true) flush_undo() end)
+  local stopped = false
+  local function loop()
+    local ok, more = xpcall(step, debug.traceback)
+    if ok then
+      if more then reaper.defer(loop) else stopped = true end
+      return
+    end
+    stopped = true
+    if drag then pcall(R.restore, drag.edit) drag = nil reaper.UpdateArrange() end
+    if on_error then on_error(more) else error(more) end
+  end
+
+  reaper.atexit(function()
+    if stopped then return end
+    pcall(finish, true)
+    pcall(flush_undo)
+  end)
   loop()
 end
 

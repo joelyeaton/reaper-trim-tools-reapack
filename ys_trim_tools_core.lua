@@ -176,10 +176,18 @@ function M.current_mode()
   return get_ext("mode") or "Select"
 end
 
+-- Saves one slot as E|value (explicit: Select sets it back) or D|value (on
+-- REAPER's default: Select resets it). reaper-mouse.ini can lag behind a
+-- change made in this session, so REAPER is asked too: the slot is reset to
+-- its default for a moment, and if that reads differently the slot is
+-- explicit. Either way it is set straight back.
 local function save_slot(slot, explicit)
   local k = key(slot)
   local val = reaper.GetMouseModifier(slot.ctx, slot.mod)
-  set_ext("orig " .. k, (explicit[k] and "E|" or "D|") .. val)
+  reaper.SetMouseModifier(slot.ctx, slot.mod, "-1")
+  local is_explicit = explicit[k] or reaper.GetMouseModifier(slot.ctx, slot.mod) ~= val
+  if is_explicit then reaper.SetMouseModifier(slot.ctx, slot.mod, val) end
+  set_ext("orig " .. k, (is_explicit and "E|" or "D|") .. val)
 end
 
 -- Save the user's assignments for every slot, plus relativeedges.
@@ -328,6 +336,127 @@ function M.js_available()
   return reaper.JS_Mouse_GetState ~= nil and reaper.JS_Window_FromPoint ~= nil
 end
 
+-- The drag script also needs SWS (the time under the mouse, BR_PositionAtMouseCursor).
+function M.sws_available()
+  return reaper.BR_PositionAtMouseCursor ~= nil and reaper.SNM_SetIntConfigVar ~= nil
+end
+
+-- The drag script runs only with both extensions.
+function M.monitor_available() return M.js_available() and M.sws_available() end
+
+local function missing_extensions()
+  local miss = {}
+  if not M.js_available() then miss[#miss + 1] = "js_ReaScriptAPI" end
+  if not M.sws_available() then miss[#miss + 1] = "SWS" end
+  return table.concat(miss, " and ")
+end
+
+-- Startup hook ---------------------------------------------------------------
+-- REAPER doesn't remember a lit script button, and the drag script isn't
+-- running after a restart, while the edge drags are still set to "No action".
+-- So, with the user's OK, Scripts/__startup.lua gets a short block that
+-- switches the saved tool back on when REAPER starts (restore_mode). The
+-- block names this folder; if the scripts are removed it does nothing.
+M.HOOK_BEGIN = "-- >>> YS Trim Tools: switch the lit edit tool back on after a restart"
+M.HOOK_END = "-- <<< YS Trim Tools"
+
+local function startup_file() return reaper.GetResourcePath() .. "/Scripts/__startup.lua" end
+local function read_file(p)
+  local f = io.open(p, "rb")
+  if not f then return nil end
+  local s = f:read("a")
+  f:close()
+  return s
+end
+local function write_file(p, s)
+  local f = io.open(p, "wb")
+  if not f then return false end
+  f:write(s)
+  f:close()
+  return true
+end
+
+function M.hook_text()
+  local core = script_dir() .. "/ys_trim_tools_core.lua"
+  return M.HOOK_BEGIN .. "\n" ..
+    ("do local f = %q if reaper.file_exists(f) then reaper.defer(function() dofile(f).restore_mode(true) end) end end\n")
+      :format(core) ..
+    M.HOOK_END
+end
+
+-- Start and end of our block in s, if it is there.
+local function find_hook(s)
+  local b = s:find(M.HOOK_BEGIN, 1, true)
+  if not b then return nil end
+  local _, e = s:find(M.HOOK_END, b, true)
+  if not e then return nil end
+  if s:sub(e + 1, e + 1) == "\n" then e = e + 1 end
+  return b, e
+end
+
+function M.has_startup_hook()
+  local s = read_file(startup_file()) or ""
+  local b, e = find_hook(s)
+  return b ~= nil and s:sub(b, e):find(M.hook_text(), 1, true) ~= nil
+end
+
+-- Adds the block, or updates it if it points somewhere else. Returns ok.
+function M.add_startup_hook()
+  local p = startup_file()
+  local s = read_file(p) or ""
+  local want = M.hook_text() .. "\n"
+  local b, e = find_hook(s)
+  if b then
+    if s:sub(b, e) == want then return true end
+    s = s:sub(1, b - 1) .. want .. s:sub(e + 1)
+  else
+    if s ~= "" and s:sub(-1) ~= "\n" then s = s .. "\n" end
+    if s ~= "" then s = s .. "\n" end
+    s = s .. want
+  end
+  return write_file(p, s)
+end
+
+-- Takes the block out again. Returns ok.
+function M.remove_startup_hook()
+  local p = startup_file()
+  local s = read_file(p)
+  if not s then return true end
+  local b, e = find_hook(s)
+  if not b then return true end
+  local before = s:sub(1, b - 1):gsub("\n\n$", "\n")
+  return write_file(p, before .. s:sub(e + 1))
+end
+
+-- "yes", "no", or nil (not asked yet).
+function M.startup_choice() return get_ext("startup hook") end
+
+function M.set_startup_choice(yes)
+  set_ext("startup hook", yes and "yes" or "no")
+  local ok
+  if yes then ok = M.add_startup_hook() else ok = M.remove_startup_hook() end
+  if not ok then
+    reaper.ShowMessageBox("Couldn't change " .. startup_file() .. ".", "YS Trim Tools", 0)
+  end
+  return ok
+end
+
+-- Asked once, the first time a tool other than Select is switched on.
+local function offer_startup_hook()
+  local choice = M.startup_choice()
+  if choice == "no" then return end
+  if choice == "yes" then
+    if not M.has_startup_hook() then M.add_startup_hook() end
+    return
+  end
+  local r = reaper.ShowMessageBox(
+    "Switch the lit tool back on automatically when REAPER starts?\n\n" ..
+    "Without this, after a restart the clip edges do nothing until you click the tool again.\n\n" ..
+    "Yes adds three lines to Scripts/__startup.lua. You can change this later in " ..
+    "\"YS Tool - Trim settings\".", "YS Trim Tools", 4)
+  M.set_startup_choice(r == 6)
+end
+
 -- (Re)start the drag monitor. It calls set_action_options(1|2), so a copy
 -- that is still running is ended and replaced instead of REAPER asking.
 -- It stops by itself once the mode isn't Ripple.
@@ -342,8 +471,9 @@ local function message(text)
   reaper.ShowMessageBox(text, "YS Trim Tools", 0)
 end
 
--- Switch to a tool. Returns true on success.
-function M.activate(tool)
+-- Switch to a tool. Returns true on success. quiet: don't ask about the
+-- startup hook (used at startup).
+function M.activate(tool, quiet)
   local mode = M.current_mode()
 
   if tool == "Select" then
@@ -365,8 +495,9 @@ function M.activate(tool)
 
   local spec = M.MODES[tool]
   if not spec then return false end
-  if spec.trim and not M.js_available() then
-    message("The Trim tool needs the js_ReaScriptAPI extension (Extensions > ReaPack > Browse packages).")
+  if spec.trim and not M.monitor_available() then
+    message("The Trim tool needs the " .. missing_extensions() .. " extension (Extensions > ReaPack > " ..
+            "Browse packages), then a restart of REAPER.")
     return false
   end
 
@@ -374,7 +505,8 @@ function M.activate(tool)
   -- Ripple <-> Roll never overwrites the saved originals.
   if mode == "Select" or not get_ext("has_orig") then M.snapshot() else save_missing() end
   local assign = spec.assign
-  local use_monitor = spec.monitor and M.js_available()
+  -- Without js_ReaScriptAPI and SWS, Ripple uses REAPER's own ripple drags.
+  local use_monitor = spec.monitor and M.monitor_available()
   if use_monitor and spec.assign_js then assign = spec.assign_js end
   if spec.trim then assign = trim_assign() end
 
@@ -427,7 +559,21 @@ function M.activate(tool)
     message("Couldn't start the Ripple drag monitor (" .. M.MONITOR_FILE .. ").\n" ..
             "Run the installer again, then click Ripple.")
   end
+  if not quiet then offer_startup_hook() end
   return true
+end
+
+-- Switch the saved tool on again: at startup (the hook in __startup.lua) and
+-- after an install or update (register script), when the mouse modifiers
+-- still say what the tool set but its button isn't lit and the drag script
+-- isn't running. If it can't, go back to Select so no edge is left dead.
+function M.restore_mode(quiet)
+  local mode = M.current_mode()
+  if mode ~= "Select" and M.MODES[mode] then
+    if not M.activate(mode, quiet) then M.activate("Select") end
+  else
+    M.update_toggles("Select")
+  end
 end
 
 -- Entry point used by each tool script.

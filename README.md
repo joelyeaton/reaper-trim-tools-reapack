@@ -48,6 +48,8 @@ In **Actions › Show action list**, give a key to any of these. Q and W work we
 - **YS Ripple - Trim start to cursor (all tracks)**
 - **YS Ripple - Trim end to cursor (all tracks)**
 
+If no selected track has a clip under the edit cursor and the trim would cut more than 10 s from a clip on another track (a music bed, say), it asks first.
+
 There's also an icon, `ys_insert_silence`, for *SWS/S&M: Insert silence (seconds)*.
 
 ## The tools
@@ -59,17 +61,20 @@ There's also an icon, `ys_insert_silence`, for *SWS/S&M: Insert silence (seconds
 | **Roll** | move the cut (both sides move) | your own setting | fade line: move the crossfade |
 | **Trim** | ripple all tracks · **Cmd**: roll · **Option**: your normal drag | ripple or roll on **this track** | same keys as on edges |
 
-- **Ripple** closes up or opens out everything after the edit. Crossfades and one-sided fades on other tracks move with it.
+- **Ripple** closes up or opens out everything after the edit. Crossfades and one-sided fades on other tracks move with it, and so does track automation. Rippling all tracks also moves markers and regions.
 - **Roll** moves a cut without changing the overall length. The outgoing clip's end and the incoming clip's start move together, and the crossfade keeps its length. It works on crossfaded and butt-joined cuts.
 - **Trim settings** (the *YS Tool - Trim settings* action) changes what plain, Cmd, Option and Control do in Trim: `ripple`, `roll`, `select` or `own`.
 - **Option+drag** in Ripple, Roll or Trim does your normal drag. Let go of Option and you're back in the tool.
+- With snap on, Ripple and Trim drags snap to the grid.
 - Each edit is one undo step.
+- The first time you switch on a tool, you're asked whether to switch it back on when REAPER starts. Yes adds a short block to `Scripts/__startup.lua`. Change it later in *YS Tool - Trim settings*.
 
 ## Troubleshooting
 
-- **Edge drags do nothing after a restart.** REAPER doesn't remember which tool button was lit. Click **Ripple** or **Trim** again, or **Select** to go back to normal.
+- **Edge drags do nothing after a restart.** You answered No to switching the tool back on at startup. Click **Ripple** or **Trim** again, or **Select** to go back to normal. To change the answer, run *YS Tool - Trim settings*.
 - **The ripple shortcut does nothing.** REAPER only runs shortcuts when its main window has keyboard focus. Click an empty spot in the arrange view and try again.
-- **Trim says it needs js_ReaScriptAPI.** Install it from ReaPack (see Install, step 3) and restart REAPER. Without it, Ripple falls back to REAPER's own ripple edge drag, which doesn't work inside crossfades.
+- **Trim says it needs js_ReaScriptAPI or SWS.** Install it from ReaPack (see Install, step 3) and restart REAPER. Without them, Ripple falls back to REAPER's own ripple edge drag, which doesn't work inside crossfades.
+- **Select came back on with an error message.** The drag script hit an error, so your own mouse settings were put back. Click Ripple or Trim to try again, and please report the details from the ReaScript console.
 
 ## License
 
