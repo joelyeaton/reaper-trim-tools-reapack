@@ -414,7 +414,10 @@ local function snap_enabled() return reaper.GetToggleCommandState(1157) == 1 end
 -- The clip body shows the normal arrow, so a click in the body never
 -- ripples. Inside a crossfade REAPER shows 418 just left of the outgoing
 -- clip's end (which the incoming clip covers) and fade cursors around it.
-R.CURSOR_SIDE = { [417] = "head", [418] = "tail", [184] = "any", [105] = "any" }
+-- At a butt cut (clips touching, no overlap) REAPER shows 418 left of the
+-- cut and 450 on and right of it; 450 takes the nearest edge, so a drag
+-- right on the cut grabs the incoming clip's start.
+R.CURSOR_SIDE = { [417] = "head", [418] = "tail", [450] = "any", [184] = "any", [105] = "any" }
 R.EDGE_TOL_PX = 12     -- how far (pt) from the edge REAPER's edge zone reaches
 
 -- Nearest clip edge on `track` to time t, within tol, on the given side
